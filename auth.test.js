@@ -15,6 +15,26 @@ async function createTemporaryAuth(t) {
   return { auth, storagePath }
 }
 
+function createMemoryPostgresPool() {
+  let data = null
+  return {
+    async query(statement, parameters = []) {
+      if (statement.includes('CREATE TABLE IF NOT EXISTS islands_auth_store')) return { rows: [] }
+      if (statement === 'SELECT data FROM islands_auth_store WHERE id = 1') {
+        return { rows: data ? [{ data }] : [] }
+      }
+      if (statement.includes('INSERT INTO islands_auth_store')) {
+        data = JSON.parse(parameters[0])
+        return { rows: [] }
+      }
+      throw new Error(`Unexpected SQL in test: ${statement}`)
+    },
+    get data() {
+      return data
+    },
+  }
+}
+
 test('registers accounts with hashed passwords and persistent sessions', async (t) => {
   const { auth, storagePath } = await createTemporaryAuth(t)
   const registered = await auth.register('Оля', 'надёжный-пароль')
@@ -30,6 +50,19 @@ test('registers accounts with hashed passwords and persistent sessions', async (
   await restartedAuth.initialize()
   assert.equal((await restartedAuth.getUserForToken(registered.token)).id, registered.user.id)
   assert.equal((await restartedAuth.login('оля', 'надёжный-пароль')).user.id, registered.user.id)
+})
+
+test('migrates the local account store and persists sessions in PostgreSQL', async (t) => {
+  const { auth: localAuth, storagePath } = await createTemporaryAuth(t)
+  const registered = await localAuth.register('Неон', 'надёжный-пароль')
+  const pool = createMemoryPostgresPool()
+  const auth = createAuthService(storagePath, { pool })
+  await auth.initialize()
+  assert.equal(pool.data.users[0].username, 'Неон')
+
+  const restartedAuth = createAuthService(storagePath, { pool })
+  await restartedAuth.initialize()
+  assert.equal((await restartedAuth.getUserForToken(registered.token)).id, registered.user.id)
 })
 
 test('rejects duplicate names and invalid passwords', async (t) => {

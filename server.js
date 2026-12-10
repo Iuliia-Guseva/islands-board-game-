@@ -1277,3 +1277,15 @@ const port = Number(process.env.PORT) || 3001
 httpServer.listen(port, () => {
   console.log(`Catan server listening on http://localhost:${port}`)
 })
+
+function shutdown() {
+  io.close(() => {
+    authService.close().catch((error) => {
+      console.error('Failed to close account storage', error)
+      process.exitCode = 1
+    })
+  })
+}
+
+process.once('SIGTERM', shutdown)
+process.once('SIGINT', shutdown)

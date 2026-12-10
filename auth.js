@@ -2,6 +2,7 @@ import { createHash, randomBytes, scrypt as scryptCallback, timingSafeEqual, ran
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { promisify } from 'node:util'
+import pg from 'pg'
 import { achievements } from './achievements.js'
 
 const scrypt = promisify(scryptCallback)
@@ -55,13 +56,38 @@ function validateCredentials(username, password) {
   return { username: normalizedUsername, usernameKey: normalizedUsername.toLowerCase(), password }
 }
 
-export function createAuthService(storagePath) {
+export function createAuthService(storagePath, { databaseUrl = process.env.DATABASE_URL, pool: providedPool } = {}) {
   let store = { users: [], sessions: [] }
   let saveQueue = Promise.resolve()
+  const pool = providedPool ?? (databaseUrl
+    ? new pg.Pool({ connectionString: databaseUrl, connectionTimeoutMillis: 10000 })
+    : null)
+
+  async function loadFileStore() {
+    try {
+      const savedStore = JSON.parse(await readFile(storagePath, 'utf8'))
+      if (!Array.isArray(savedStore.users) || !Array.isArray(savedStore.sessions)) {
+        throw new Error('Account store has an invalid structure')
+      }
+      return savedStore
+    } catch (error) {
+      if (error.code === 'ENOENT') return null
+      throw error
+    }
+  }
 
   function persist() {
     const snapshot = JSON.stringify(store, null, 2)
     const nextSave = saveQueue.catch(() => {}).then(async () => {
+      if (pool) {
+        await pool.query(
+          `INSERT INTO islands_auth_store (id, data)
+           VALUES (1, $1::jsonb)
+           ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data`,
+          [snapshot],
+        )
+        return
+      }
       await mkdir(dirname(storagePath), { recursive: true })
       const temporaryPath = `${storagePath}.${randomUUID()}.tmp`
       await writeFile(temporaryPath, snapshot, { mode: 0o600 })
@@ -90,15 +116,28 @@ export function createAuthService(storagePath) {
 
   return {
     async initialize() {
-      try {
-        const savedStore = JSON.parse(await readFile(storagePath, 'utf8'))
-        if (!Array.isArray(savedStore.users) || !Array.isArray(savedStore.sessions)) {
-          throw new Error('Account store has an invalid structure')
+      if (pool) {
+        await pool.query(
+          `CREATE TABLE IF NOT EXISTS islands_auth_store (
+            id SMALLINT PRIMARY KEY CHECK (id = 1),
+            data JSONB NOT NULL
+          )`,
+        )
+        const result = await pool.query('SELECT data FROM islands_auth_store WHERE id = 1')
+        if (result.rows.length > 0) {
+          const savedStore = result.rows[0].data
+          if (!savedStore || !Array.isArray(savedStore.users) || !Array.isArray(savedStore.sessions)) {
+            throw new Error('Account store has an invalid structure')
+          }
+          store = savedStore
+        } else {
+          store = await loadFileStore() ?? { users: [], sessions: [] }
+          await persist()
         }
-        store = savedStore
-      } catch (error) {
-        if (error.code !== 'ENOENT') throw error
-        await persist()
+      } else {
+        const savedStore = await loadFileStore()
+        store = savedStore ?? { users: [], sessions: [] }
+        if (!savedStore) await persist()
       }
 
       let accountsMigrated = false
@@ -290,6 +329,10 @@ export function createAuthService(storagePath) {
         store.sessions = previousSessions
         throw error
       }
+    },
+
+    async close() {
+      await pool?.end()
     },
   }
 }

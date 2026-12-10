@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
-    "server": "node server.js",
+    "server": "node --env-file-if-exists=.env.local server.js",
     "start": "concurrently \"npm run server\" \"npm run dev\"",
     "build": "vite build",
     "heroku-postbuild": "npm run build",
@@ -17,7 +17,10 @@
     "node": "24.x"
   },
   "dependencies": {
+    "@neon/config": "^1.14.18",
+    "@neon/env": "^2.1.21",
     "express": "^5.3.0",
+    "pg": "^8.23.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "socket.io": "^4.8.4",
