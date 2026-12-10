@@ -5,7 +5,9 @@ import { emptyResources, getBankTradeRate, getPlayerScore, getPublicPlayerScore 
 import { playerColors } from '../playerColors.js'
 import './App.css'
 
-const socketUrl = import.meta.env.VITE_SERVER_URL || `http://${window.location.hostname}:3001`
+const socketUrl = import.meta.env.VITE_SERVER_URL || (
+  import.meta.env.DEV ? `http://${window.location.hostname}:3001` : window.location.origin
+)
 const maxPlayers = playerColors.length
 const roomStorageKey = 'islands.roomCode'
 const resourceLabels = {

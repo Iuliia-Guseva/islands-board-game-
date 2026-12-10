@@ -8,9 +8,13 @@
     "server": "node server.js",
     "start": "concurrently \"npm run server\" \"npm run dev\"",
     "build": "vite build",
+    "heroku-postbuild": "npm run build",
     "lint": "oxlint",
     "test": "node --test",
     "preview": "vite preview"
+  },
+  "engines": {
+    "node": "24.x"
   },
   "dependencies": {
     "express": "^5.3.0",

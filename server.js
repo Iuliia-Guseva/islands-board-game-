@@ -49,9 +49,13 @@ const configuredOrigins = new Set((process.env.CLIENT_ORIGINS || '')
   .split(',')
   .map((origin) => origin.trim())
   .filter(Boolean))
+const herokuAppOrigin = process.env.HEROKU_APP_NAME
+  ? `https://${process.env.HEROKU_APP_NAME}.herokuapp.com`
+  : null
+const isProduction = process.env.NODE_ENV === 'production' || Boolean(process.env.DYNO)
 
 function isAllowedOrigin(origin) {
-  if (!origin || configuredOrigins.has(origin)) return true
+  if (!origin || configuredOrigins.has(origin) || origin === herokuAppOrigin) return true
   let url
   try {
     url = new URL(origin)
@@ -111,7 +115,7 @@ function setSessionCookie(res, token) {
   res.cookie(sessionCookieName, token, {
     httpOnly: true,
     sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
+    secure: isProduction,
     maxAge: sessionDurationMs,
     path: '/',
   })
@@ -165,7 +169,7 @@ app.post('/api/auth/logout', requireTrustedOrigin, async (req, res) => {
     res.clearCookie(sessionCookieName, {
       httpOnly: true,
       sameSite: 'lax',
-      secure: process.env.NODE_ENV === 'production',
+      secure: isProduction,
       path: '/',
     })
     res.json({ ok: true })
@@ -173,6 +177,16 @@ app.post('/api/auth/logout', requireTrustedOrigin, async (req, res) => {
     respondAuthError(error, res)
   }
 })
+
+if (isProduction) {
+  const clientBuildDirectory = fileURLToPath(new URL('./dist/', import.meta.url))
+  const clientEntryPath = fileURLToPath(new URL('./dist/index.html', import.meta.url))
+  app.use(express.static(clientBuildDirectory))
+  app.get(/.*/, (req, res, next) => {
+    if (req.path.startsWith('/api/')) return next()
+    res.sendFile(clientEntryPath)
+  })
+}
 
 const rooms = new Map()
 const botTimers = new Map()
